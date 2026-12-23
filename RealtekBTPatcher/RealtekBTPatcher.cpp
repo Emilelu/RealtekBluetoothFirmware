@@ -14,6 +14,7 @@
 #include <Headers/kern_api.hpp>
 #include <Headers/kern_util.hpp>
 #include <Headers/plugin_start.hpp>
+#include <IOKit/IOLocks.h>
 
 #include "RealtekBTPatcher.hpp"
 
@@ -79,6 +80,7 @@ static KernelPatcher::KextInfo RealtekBTPatcher_IOUsbHostInfo {
 static uint32_t idleTimeoutMs = 2000;
 // Optional BLE workarounds on Monterey+ / Tahoe (enable with -rtbtlefix)
 static bool enableBleFix = false;
+static IOSimpleLock *g_bundledOwnerLock = nullptr;
 
 void *CRealtekBTPatcher::_hookPipeInstance = nullptr;
 bool CRealtekBTPatcher::_iosSourceCompletionRouted = false;
@@ -97,6 +99,8 @@ bool CRealtekBTPatcher::init()
 {
     DBGLOG(DRV_NAME, "%s", __PRETTY_FUNCTION__);
     callbackRTBTPatcher = this;
+    if (g_bundledOwnerLock == nullptr)
+        g_bundledOwnerLock = IOSimpleLockAlloc();
     PE_parse_boot_argn("rtbtidle", &idleTimeoutMs, sizeof(idleTimeoutMs));
     enableBleFix = checkKernelArgument("-rtbtlefix");
 
@@ -119,6 +123,10 @@ bool CRealtekBTPatcher::init()
 void CRealtekBTPatcher::free()
 {
     DBGLOG(DRV_NAME, "%s", __PRETTY_FUNCTION__);
+    if (g_bundledOwnerLock != nullptr) {
+        IOSimpleLockFree(g_bundledOwnerLock);
+        g_bundledOwnerLock = nullptr;
+    }
 }
 
 void CRealtekBTPatcher::processKext(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size)
@@ -256,7 +264,77 @@ static const uint8_t randomAddressHci[9] = { 0x05, 0x20, 0x06, 0x94, 0x50, 0x64,
 static IOBufferMemoryDescriptor *writeHCIDescriptor = nullptr;
 static int remoteReadSCount = 0;
 static int g_leMetaStage = 0;
+// A synthetic LE Connection Complete (status 0x02) was appended after a successful
+// LE Create Connection Cancel Command Complete.  A healthy controller also sends the
+// real LE Connection Complete (status 0x02) a few ms later; suppress that duplicate.
+// Cleared when suppressed, or on the next LE Create Connection / HCI Reset command.
+static bool g_suppressDuplicateLeConnComplete = false;
 static void resetLeGate(const char *why);
+
+// IOUSBHostFamily coalesces N completed bundled transfers into a single
+// asyncBundledCompletion callback (ioCompletionCount = N) and only passes one owner
+// pointer.  Reuse one refcounted AsyncOwnerData per original (owner, action) instead
+// of allocating a fresh one for every enqueued I/O (which leaked N - 1 per bundle).
+struct BundledOwnerSlot {
+    AsyncOwnerData data;
+    uint32_t pending;
+};
+
+static BundledOwnerSlot g_bundledOwnerSlots[8];
+static AsyncOwnerData *acquireBundledOwner(IOUSBHostBundledCompletion *completion)
+{
+    if (completion == nullptr || completion->action == nullptr || g_bundledOwnerLock == nullptr)
+        return nullptr;
+
+    IOSimpleLockLock(g_bundledOwnerLock);
+    BundledOwnerSlot *freeSlot = nullptr;
+    for (size_t i = 0; i < arrsize(g_bundledOwnerSlots); i++) {
+        BundledOwnerSlot *slot = &g_bundledOwnerSlots[i];
+        if (slot->pending != 0 && slot->data.owner == completion->owner &&
+            slot->data.bundledAction == completion->action) {
+            slot->pending++;
+            IOSimpleLockUnlock(g_bundledOwnerLock);
+            return &slot->data;
+        }
+        if (slot->pending == 0 && freeSlot == nullptr)
+            freeSlot = slot;
+    }
+
+    AsyncOwnerData *result = nullptr;
+    if (freeSlot != nullptr) {
+        freeSlot->data.owner = completion->owner;
+        freeSlot->data.dataBuffer = nullptr;
+        freeSlot->data.action = nullptr;
+        freeSlot->data.bundledAction = completion->action;
+        freeSlot->pending = 1;
+        result = &freeSlot->data;
+    }
+    IOSimpleLockUnlock(g_bundledOwnerLock);
+    return result;
+}
+
+static void releaseBundledOwner(AsyncOwnerData *owner, uint32_t completed)
+{
+    if (owner == nullptr || g_bundledOwnerLock == nullptr)
+        return;
+
+    IOSimpleLockLock(g_bundledOwnerLock);
+    for (size_t i = 0; i < arrsize(g_bundledOwnerSlots); i++) {
+        BundledOwnerSlot *slot = &g_bundledOwnerSlots[i];
+        if (&slot->data == owner) {
+            if (slot->pending > completed)
+                slot->pending -= completed;
+            else
+                slot->pending = 0;
+            if (slot->pending == 0) {
+                slot->data.owner = nullptr;
+                slot->data.bundledAction = nullptr;
+            }
+            break;
+        }
+    }
+    IOSimpleLockUnlock(g_bundledOwnerLock);
+}
 
 IOReturn CRealtekBTPatcher::newHostDeviceRequest(void *that, IOService *provider, StandardUSB::DeviceRequest &request, void *data, IOMemoryDescriptor *descriptor, unsigned int &length, IOUSBHostCompletion *completion, unsigned int timeout)
 {
@@ -268,18 +346,27 @@ IOReturn CRealtekBTPatcher::newHostDeviceRequest(void *that, IOService *provider
     HciCommandHdr *hdr = nullptr;
     char hciBuf[MAX_HCI_BUF_LEN] = {0};
 
-    if (data == nullptr) {
+    // HCI commands arrive as USB class device requests with a data stage of at least one
+    // HCI command header.  Only inspect payloads that satisfy both conditions: a short or
+    // unrelated (standard/vendor) control request must never be read as an HciCommandHdr.
+    const bool isHciClassRequest = (request.bmRequestType & 0x60) == 0x20;
+
+    if (isHciClassRequest && data == nullptr) {
+        uint32_t readLen = 0;
         if (descriptor != nullptr &&
             (getKernelVersion() < KernelVersion::Sequoia || !descriptor->prepare(kIODirectionOut))) {
             if (descriptor->getLength() > 0) {
-                descriptor->readBytes(0, hciBuf, min(descriptor->getLength(), (IOByteCount)MAX_HCI_BUF_LEN));
+                readLen = (uint32_t)min(descriptor->getLength(), (IOByteCount)MAX_HCI_BUF_LEN);
+                descriptor->readBytes(0, hciBuf, readLen);
             }
             if (getKernelVersion() >= KernelVersion::Sequoia) {
                 descriptor->complete(kIODirectionOut);
             }
         }
-        hdr = (HciCommandHdr *)hciBuf;
-        if (hdr->opcode == HCI_OP_LE_SET_SCAN_PARAM && hdr->len >= 6 && hdr->data[5] == 0x1) {
+        if (length >= sizeof(HciCommandHdr) && readLen >= sizeof(HciCommandHdr))
+            hdr = (HciCommandHdr *)hciBuf;
+
+        if (hdr && hdr->opcode == HCI_OP_LE_SET_SCAN_PARAM && hdr->len >= 6 && hdr->data[5] == 0x1) {
             if (!_randomAddressInit) {
                 randomAddressRequest = request;
                 randomAddressRequest.wLength = 9;
@@ -294,24 +381,29 @@ IOReturn CRealtekBTPatcher::newHostDeviceRequest(void *that, IOService *provider
                 }
                 _randomAddressInit = true;
             }
-        } else if (enableBleFix && hdr->opcode == HCI_OP_LE_READ_REMOTE_FEATURES) {
+        }
+    } else if (isHciClassRequest && data != nullptr && length >= sizeof(HciCommandHdr)) {
+        hdr = (HciCommandHdr *)data;
+    }
+
+    if (hdr) {
+        if (hdr->opcode == HCI_OP_LE_CREATE_CONNECTION) {
+            g_suppressDuplicateLeConnComplete = false;
+            resetLeGate("LE Create Connection");
+        } else if (hdr->opcode == HCI_OP_LE_CREATE_CONNECTION_CANCEL) {
+            resetLeGate("LE Create Connection Cancel");
+        } else if (hdr->opcode == HCI_OP_RESET) {
+            _randomAddressInit = false;
+            g_suppressDuplicateLeConnComplete = false;
+            resetLeGate("HCI Reset");
+        }
+
+        if (enableBleFix && hdr->opcode == HCI_OP_LE_READ_REMOTE_FEATURES) {
             // #514 single-event injection: arm the completion rewrite for the first real
             // LE Read Remote Features Complete (LE Meta 0x04). The fake LE Data Length
             // Change is appended to that same transfer, so do NOT resend 0x2016.
             remoteReadSCount = 1;
             g_leMetaStage = 0;
-        }
-    } else {
-        hdr = (HciCommandHdr *)data;
-    }
-
-    if (hdr) {
-        if (hdr->opcode == HCI_OP_LE_CREATE_CONNECTION ||
-            hdr->opcode == HCI_OP_LE_CREATE_CONNECTION_CANCEL)
-            resetLeGate("LE Create Connection / Cancel");
-        if (hdr->opcode == HCI_OP_RESET) {
-            _randomAddressInit = false;
-            resetLeGate("HCI Reset");
         }
     }
 
@@ -323,8 +415,8 @@ IOReturn CRealtekBTPatcher::newHostDeviceRequest(void *that, IOService *provider
 static void resetLeGate(const char *why)
 {
     if (remoteReadSCount != 0 || g_leMetaStage != 0)
-        IOLog("RealtekBTPatcher: [gate] reset remoteReadSCount=%d g_leMetaStage=%d (%s)\n",
-              remoteReadSCount, g_leMetaStage, why ? why : "");
+        DBGLOG(DRV_NAME, "[gate] reset remoteReadSCount=%d g_leMetaStage=%d (%s)",
+               remoteReadSCount, g_leMetaStage, why ? why : "");
     remoteReadSCount = 0;
     g_leMetaStage = 0;
 }
@@ -345,14 +437,16 @@ static uint8_t fakeLeConnectionCompleteEvent[21] = {
 };
 
 // Rewrites one HCI event transfer in place (single-event injection):
-//  - clears LE Data Packet Length Extension (bit 5) in the LE Read Local Supported Features
-//    Command Complete;
-//  - on the FIRST real LE Read Remote Features Complete (LE Meta 0x04) appends one 13-byte
+//  - on the FIRST real LE Read Remote Features Complete (LE Meta 0x04, Status == Success)
+//    after LE Read Remote Features was issued (remoteReadSCount > 0) appends one 13-byte
 //    LE Data Length Change event to the same transfer (handle from the real event);
 //  - after a successful LE Create Connection Cancel Command Complete appends the missing
-//    LE Connection Complete event.
+//    LE Connection Complete event (status 0x02), and suppresses the controller's own
+//    trailing duplicate LE Connection Complete (status 0x02) if one arrives.
 // Do NOT inject LE PHY Update Complete (0x0C) on macOS 26.7.3: it makes the RTL8821CE re-run
-// PHY negotiation and soft-reset the whole Bluetooth stack.
+// PHY negotiation and soft-reset the whole Bluetooth stack.  Do NOT clear the LE Data Packet
+// Length Extension bit in LE Read Local Supported Features: that would disable 251-byte PDUs
+// on Bluetooth 5.x Realtek controllers; the single-event injection alone is sufficient.
 static void rewriteHciEvent(IOMemoryDescriptor *dataBuffer, uint32_t &bytesTransferred)
 {
     if (dataBuffer == nullptr || bytesTransferred < sizeof(HciEventHdr))
@@ -373,8 +467,20 @@ static void rewriteHciEvent(IOMemoryDescriptor *dataBuffer, uint32_t &bytesTrans
         if (hdrComplete && hdr->evt == HCI_EVT_DISCONNECTION_COMPLETE)
             resetLeGate("HCI Disconnection Complete");
         if (hdrComplete && hdr->evt == HCI_EVT_LE_META && hdr->len >= 2 &&
-            hdr->data[0] == HCI_EVT_LE_META_CONNECTION_COMPLETE)
+            hdr->data[0] == HCI_EVT_LE_META_CONNECTION_COMPLETE) {
+            if (g_suppressDuplicateLeConnComplete && hdr->len >= 4 && hdr->data[1] == 0x02) {
+                // The controller also emitted its own LE Connection Complete (status 0x02)
+                // after our synthetic cancel-complete event: drop the duplicate transfer.
+                g_suppressDuplicateLeConnComplete = false;
+                bytesTransferred = 0;
+                resetLeGate("LE Connection Complete (duplicate suppressed)");
+                if (getKernelVersion() >= KernelVersion::Sequoia)
+                    dataBuffer->complete(kIODirectionInOut);
+                IOFree(buffer, allocLen);
+                return;
+            }
             resetLeGate("LE Connection Complete");
+        }
 
         if (hdrComplete && hdr->evt == 0x0E && hdr->len >= 4 &&
             hdr->data[1] == (HCI_OP_LE_CREATE_CONNECTION_CANCEL & 0xFF) &&
@@ -385,19 +491,13 @@ static void rewriteHciEvent(IOMemoryDescriptor *dataBuffer, uint32_t &bytesTrans
                 memcpy((uint8_t *)buffer + origLen, fakeLeConnectionCompleteEvent, cancelLen);
                 dataBuffer->writeBytes(0, buffer, origLen + cancelLen);
                 bytesTransferred = origLen + cancelLen;
+                g_suppressDuplicateLeConnComplete = true;
             }
         }
 
-        if (hdrComplete && hdr->evt == 0x0E && hdr->len >= 12 &&
-            hdr->data[1] == 0x03 && hdr->data[2] == 0x20 &&
-            (hdr->data[4] & 0x20) != 0) {
-            hdr->data[4] &= (uint8_t)~0x20;
-            dataBuffer->writeBytes(0, buffer, origLen);
-        }
-
-        if (hdrComplete && hdr->evt == HCI_EVT_LE_META && hdr->len >= 4 &&
+        if (hdrComplete && hdr->evt == HCI_EVT_LE_META && hdr->len >= 12 &&
             hdr->data[0] == HCI_EVT_LE_META_READ_REMOTE_FEATURES_COMPLETE &&
-            g_leMetaStage == 0) {
+            hdr->data[1] == 0x00 && remoteReadSCount > 0 && g_leMetaStage == 0) {
             g_leMetaStage = 1;
             remoteReadSCount = 0;
             uint32_t totalLen = (uint32_t)sizeof(fakeDataLengthChangeEvent);
@@ -421,7 +521,8 @@ static void rewriteHciEvent(IOMemoryDescriptor *dataBuffer, uint32_t &bytesTrans
 static void asyncIOCompletion(void *owner, void *parameter, IOReturn status, uint32_t bytesTransferred)
 {
     AsyncOwnerData *asyncOwner = (AsyncOwnerData *)owner;
-    rewriteHciEvent(asyncOwner->dataBuffer, bytesTransferred);
+    if (status == kIOReturnSuccess)
+        rewriteHciEvent(asyncOwner->dataBuffer, bytesTransferred);
     if (asyncOwner->action) {
         asyncOwner->action(asyncOwner->owner, parameter, status, bytesTransferred);
     }
@@ -432,15 +533,22 @@ static void asyncBundledCompletion(void *owner, uint32_t ioCompletionCount, IOMe
                                    void **parameter, IOReturn *statusArray, uint32_t *actualByteCountArray)
 {
     AsyncOwnerData *asyncOwner = (AsyncOwnerData *)owner;
-    if (asyncOwner->bundledAction && dataBufferArray && actualByteCountArray) {
+    if (asyncOwner == nullptr)
+        return;
+
+    if (dataBufferArray != nullptr && statusArray != nullptr && actualByteCountArray != nullptr) {
         for (uint32_t i = 0; i < ioCompletionCount; i++) {
+            if (statusArray[i] != kIOReturnSuccess)
+                continue;
             uint32_t bytesTransferred = actualByteCountArray[i];
             rewriteHciEvent(dataBufferArray[i], bytesTransferred);
             actualByteCountArray[i] = bytesTransferred;
         }
+    }
+    if (asyncOwner->bundledAction != nullptr) {
         asyncOwner->bundledAction(asyncOwner->owner, ioCompletionCount, dataBufferArray, parameter, statusArray, actualByteCountArray);
     }
-    delete asyncOwner;
+    releaseBundledOwner(asyncOwner, ioCompletionCount);
 }
 
 static bool isHookedIOSource(void *that)
@@ -453,21 +561,26 @@ IOReturn CRealtekBTPatcher::newAsyncIO(void *that, IOMemoryDescriptor *dataBuffe
     // On Tahoe, IOUSBHostPipe::io tail-jumps into IOUSBHostIOSource::io, which is hooked below.
     // Wrapping here as well would wrap the same completion twice, so only do it when the
     // IOSource::io(Completion) route is absent.
-    if (enableBleFix && !_iosSourceCompletionRouted && remoteReadSCount > 0 && that == _hookPipeInstance && completion) {
+    if (enableBleFix && !_iosSourceCompletionRouted && isHookedIOSource(that) && completion) {
         AsyncOwnerData *ownerData = new AsyncOwnerData;
         ownerData->action = completion->action;
         ownerData->bundledAction = nullptr;
         ownerData->owner = completion->owner;
         ownerData->dataBuffer = dataBuffer;
-        completion->action = asyncIOCompletion;
-        completion->owner = ownerData;
+        IOUSBHostCompletion wrappedCompletion = *completion;
+        wrappedCompletion.owner = ownerData;
+        wrappedCompletion.action = asyncIOCompletion;
+        IOReturn ret = FunctionCast(newAsyncIO, callbackRTBTPatcher->oldAsyncIO)(that, dataBuffer, bytesTransferred, &wrappedCompletion, completionTimeoutMs);
+        if (ret != kIOReturnSuccess)
+            delete ownerData;
+        return ret;
     }
     return FunctionCast(newAsyncIO, callbackRTBTPatcher->oldAsyncIO)(that, dataBuffer, bytesTransferred, completion, completionTimeoutMs);
 }
 
 IOReturn CRealtekBTPatcher::newIOSourceIOCompletion(void *that, IOMemoryDescriptor *dataBuffer, uint32_t dataBufferLength, IOUSBHostCompletion *completion, uint32_t completionTimeoutMs)
 {
-    if (enableBleFix && isHookedIOSource(that) && remoteReadSCount > 0 && completion) {
+    if (enableBleFix && isHookedIOSource(that) && completion) {
         AsyncOwnerData *ownerData = new AsyncOwnerData;
         ownerData->action = completion->action;
         ownerData->bundledAction = nullptr;
@@ -487,26 +600,24 @@ IOReturn CRealtekBTPatcher::newIOSourceIOCompletion(void *that, IOMemoryDescript
 IOReturn CRealtekBTPatcher::newIOSourceIORjj(void *that, IOMemoryDescriptor *dataBuffer, uint32_t dataBufferLength, uint32_t &bytesTransferred, uint32_t completionTimeoutMs)
 {
     IOReturn ret = FunctionCast(newIOSourceIORjj, callbackRTBTPatcher->oldIOSourceIORjj)(that, dataBuffer, dataBufferLength, bytesTransferred, completionTimeoutMs);
-    if (enableBleFix && ret == kIOReturnSuccess && remoteReadSCount > 0 && isHookedIOSource(that))
+    if (enableBleFix && ret == kIOReturnSuccess && isHookedIOSource(that))
         rewriteHciEvent(dataBuffer, bytesTransferred);
     return ret;
 }
 
 IOReturn CRealtekBTPatcher::newIOSourceIOBundled(void *that, IOMemoryDescriptor *dataBuffer, uint32_t dataBufferLength, IOUSBHostBundledCompletion *completion, uint32_t completionTimeoutMs)
 {
-    if (enableBleFix && isHookedIOSource(that) && remoteReadSCount > 0 && completion) {
-        AsyncOwnerData *ownerData = new AsyncOwnerData;
-        ownerData->action = nullptr;
-        ownerData->bundledAction = completion->action;
-        ownerData->owner = completion->owner;
-        ownerData->dataBuffer = dataBuffer;
-        IOUSBHostBundledCompletion wrappedCompletion = *completion;
-        wrappedCompletion.owner = ownerData;
-        wrappedCompletion.action = asyncBundledCompletion;
-        IOReturn ret = FunctionCast(newIOSourceIOBundled, callbackRTBTPatcher->oldIOSourceIOBundled)(that, dataBuffer, dataBufferLength, &wrappedCompletion, completionTimeoutMs);
-        if (ret != kIOReturnSuccess)
-            delete ownerData;
-        return ret;
+    if (enableBleFix && isHookedIOSource(that) && completion) {
+        AsyncOwnerData *ownerData = acquireBundledOwner(completion);
+        if (ownerData != nullptr) {
+            IOUSBHostBundledCompletion wrappedCompletion = *completion;
+            wrappedCompletion.owner = ownerData;
+            wrappedCompletion.action = asyncBundledCompletion;
+            IOReturn ret = FunctionCast(newIOSourceIOBundled, callbackRTBTPatcher->oldIOSourceIOBundled)(that, dataBuffer, dataBufferLength, &wrappedCompletion, completionTimeoutMs);
+            if (ret != kIOReturnSuccess)
+                releaseBundledOwner(ownerData, 1);
+            return ret;
+        }
     }
     return FunctionCast(newIOSourceIOBundled, callbackRTBTPatcher->oldIOSourceIOBundled)(that, dataBuffer, dataBufferLength, completion, completionTimeoutMs);
 }

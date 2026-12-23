@@ -76,7 +76,7 @@ Key features:
 | `-rtbtcompatdbg` | Enable debug logging in `RealtekBTPatcher.kext` |
 | `-rtbtcompatbeta` | Enable `RealtekBTPatcher.kext` on unsupported/beta macOS versions |
 | `rtbtidle=<ms>` | Set USB idle suspend timeout in milliseconds (default: `2000`, `0` to disable) |
-| `-rtbtlefix` | Enable additional LE PHY / Data Length event workarounds for BLE HID devices on newer macOS versions |
+| `-rtbtlefix` | Enable RTL8821CE Tahoe LE HID fixes: single-event LE Data Length Change injection and LE Create Connection Cancel complete repair |
 
 > See [docs/RTL8821CE-LE-HID-Tahoe.md](docs/RTL8821CE-LE-HID-Tahoe.md) for the RTL8821CE Tahoe single-event LE Data Length Change fix and the cancel-complete repair.
 
