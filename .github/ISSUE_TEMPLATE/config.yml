@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation & Installation Guide
+    url: https://github.com/Nguyen12345tt/RealtekBluetoothFirmware#readme
+    about: Install guides, OpenCore kext load order, NVRAM setup, and troubleshooting
+  - name: Latest Releases
+    url: https://github.com/Nguyen12345tt/RealtekBluetoothFirmware/releases
+    about: Download the latest RealtekBluetoothFirmware release

@@ -1,0 +1,95 @@
+name: Bug Report
+description: File a bug report for RealtekBluetoothFirmware
+title: "[Bug]: "
+labels: ["bug"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to fill out this bug report!
+        Before submitting, please make sure you have read the [Installation & Troubleshooting Guide](https://github.com/Nguyen12345tt/RealtekBluetoothFirmware#readme) and tested with the [latest release](https://github.com/Nguyen12345tt/RealtekBluetoothFirmware/releases).
+
+  - type: dropdown
+    id: docs
+    attributes:
+      label: Have you read the README & Installation Guide?
+      options:
+        - 'No'
+        - 'Yes'
+    validations:
+      required: true
+
+  - type: input
+    id: macos-ver
+    attributes:
+      label: macOS Version
+      description: Which version of macOS are you using?
+      placeholder: macOS 13.7.8 (Ventura)
+    validations:
+      required: true
+
+  - type: input
+    id: kext-ver
+    attributes:
+      label: Kext Version
+      description: Which version of RealtekBluetoothFirmware are you using?
+      placeholder: v1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: card-model
+    attributes:
+      label: Realtek Bluetooth Model and USB VID:PID
+      description: USB Vendor ID and Product ID (VID:PID) can be obtained from Hackintool (USB tab), IORegistryExplorer (`idVendor` / `idProduct`), or Windows Device Manager -> Hardware Ids.<br/>When Bluetooth is not working on macOS Monterey and newer, System Report may show placeholder values — please obtain the real USB VID:PID through IORegistry or Hackintool.
+      placeholder: Realtek RTL8821CE (0x0BDA:0xB00A)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: loaded-kexts
+    attributes:
+      label: Loaded Bluetooth & Companion Kexts
+      description: Select all Bluetooth-related kexts currently enabled in your `config.plist -> Kernel -> Add` (note that `RealtekBluetoothInjector.kext` must NOT be enabled on macOS 12 Monterey or newer).
+      options:
+        - label: RealtekBluetoothFirmware.kext
+        - label: RealtekBTPatcher.kext
+        - label: BlueToolFixup.kext (macOS 12 Monterey and newer)
+        - label: RealtekBluetoothInjector.kext (macOS 11 Big Sur and earlier ONLY)
+        - label: Lilu.kext
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A clear and concise description of what the bug is, steps to reproduce, and whether you dual-boot with Windows/Linux (Fast Startup disabled?).
+    validations:
+      required: true
+
+  - type: textarea
+    id: info
+    attributes:
+      label: Info in System Report - Bluetooth
+      description: Copy and paste all contents from System Information -> Bluetooth with sensitive information removed down below.<br/>(Text in this field will be automatically formatted into code, so no need for backticks.)
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: Output of `log show --last boot --predicate 'eventMessage CONTAINS "RealtekBluetoothFirmware"'` and `ioreg -r -c IOUSBHostDevice -l | grep -E "RealtekFirmwareLoaded|fw_name|hw_info|idVendor|idProduct"`.<br/>(Text in this field will be automatically formatted into code, so no need for backticks.)
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: panic-logs
+    attributes:
+      label: Kernel Panic Logs
+      description: In case there is a kernel panic, add `keepsyms=1 debug=0x100` in boot-args then paste the panic info below.<br/>(Text in this field will be automatically formatted into code, so no need for backticks.)
+      render: shell
+    validations:
+      required: false

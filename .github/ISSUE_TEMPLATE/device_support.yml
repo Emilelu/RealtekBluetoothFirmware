@@ -1,0 +1,55 @@
+name: Device Support Request
+description: Request support for an unlisted Realtek Bluetooth adapter or OEM USB VID:PID
+title: "[Device Support]: "
+labels: ["enhancement"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form if your Realtek Bluetooth USB controller or OEM `VID:PID` is not yet matched by `RealtekBluetoothFirmware`.
+        Please check the [Supported Hardware](https://github.com/Nguyen12345tt/RealtekBluetoothFirmware#supported-hardware) section first to confirm you are running the [latest release](https://github.com/Nguyen12345tt/RealtekBluetoothFirmware/releases).
+
+  - type: input
+    id: adapter-model
+    attributes:
+      label: Adapter / Laptop / Dongle Model
+      description: Exact wireless card, USB Bluetooth dongle, or laptop/motherboard model.
+      placeholder: Realtek RTL8852BE (HP Pavilion / TP-Link UB500)
+    validations:
+      required: true
+
+  - type: input
+    id: vid-pid
+    attributes:
+      label: USB Vendor ID and Product ID (VID:PID)
+      description: Hexadecimal `VID:PID` from Hackintool, IORegistryExplorer (`idVendor` / `idProduct`), Linux `lsusb`, or Windows Device Manager (`USB\VID_xxxx&PID_xxxx`).
+      placeholder: 0x0BDA:0xB852
+    validations:
+      required: true
+
+  - type: input
+    id: macos-ver
+    attributes:
+      label: macOS Version
+      description: Which version of macOS are you testing on?
+      placeholder: macOS 15.2 (Sequoia)
+    validations:
+      required: true
+
+  - type: textarea
+    id: usb-details
+    attributes:
+      label: IORegistry / lsusb / Windows Hardware Details
+      description: Paste the USB device properties from `ioreg -r -c IOUSBHostDevice -l` (or `lsusb -v` on Linux / Device Manager Hardware Ids & Firmware Version on Windows).<br/>(Text in this field will be automatically formatted into code, so no need for backticks.)
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional Context
+      description: Any extra logs, Windows driver `.inf` firmware filename (e.g. `rtl8852bu_fw.bin`), or notes that may help add support.
+    validations:
+      required: false
