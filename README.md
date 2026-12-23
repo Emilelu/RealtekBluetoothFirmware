@@ -76,9 +76,9 @@ Key features:
 | `-rtbtcompatdbg` | Enable debug logging in `RealtekBTPatcher.kext` |
 | `-rtbtcompatbeta` | Enable `RealtekBTPatcher.kext` on unsupported/beta macOS versions |
 | `rtbtidle=<ms>` | Set USB idle suspend timeout in milliseconds (default: `2000`, `0` to disable) |
-| `-rtbtlefix` | Enable RTL8821CE Tahoe LE HID fixes: single-event LE Data Length Change injection and LE Create Connection Cancel complete repair |
+| `-rtbtlefix` | Enable BLE HID workarounds on macOS 12+ (Monterey – Tahoe): single-event `LE Data Length Change` injection and `LE Create Connection Cancel` completion repair |
 
-> See [docs/RTL8821CE-LE-HID-Tahoe.md](docs/RTL8821CE-LE-HID-Tahoe.md) for the RTL8821CE Tahoe single-event LE Data Length Change fix and the cancel-complete repair.
+> See [docs/RTL8821CE-LE-HID-Tahoe.md](docs/RTL8821CE-LE-HID-Tahoe.md) for technical details on the single-event `LE Data Length Change` fix and cancel-complete repair (verified on `RTL8821CE` under macOS Tahoe).
 
 ---
 
@@ -118,6 +118,7 @@ ioreg -r -c IOUSBHostDevice -l | grep -E "RealtekFirmwareLoaded|fw_name|hw_info"
 ## Credits
 
 - **Nguyen12345tt** — Author and maintainer of `RealtekBluetoothFirmware`.
+- **[Emilelu](https://github.com/Emilelu)** — macOS Tahoe `IOUSBHostIOSource` routing, single-event `LE Data Length Change` BLE HID fix, and `LE Create Connection Cancel` completion repair (`-rtbtlefix`).
 - **[OpenIntelWireless / IntelBluetoothFirmware](https://github.com/OpenIntelWireless/IntelBluetoothFirmware)** (`zxystd`, `qcwap`) & **[lshbluesky/IntelBluetoothFirmware](https://github.com/lshbluesky/IntelBluetoothFirmware)** (`lshbluesky`) — Original macOS USB/HCI firmware loader & patcher kext architecture on which this project is modeled.
 - **[Linux Kernel](https://github.com/torvalds/linux)** (`drivers/bluetooth/btrtl.c`, `btusb.c`) & **`linux-firmware`** — Realtek Bluetooth protocol implementation and official `rtl_bt` firmware binaries.
 - **[Acidanthera](https://github.com/acidanthera)** — `Lilu`, `BrcmPatchRAM` (`BlueToolFixup`), and `MacKernelSDK`.
