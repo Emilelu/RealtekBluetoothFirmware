@@ -17,6 +17,7 @@
 #include <IOKit/usb/IOUSBHostDevice.h>
 #include <IOKit/usb/IOUSBHostInterface.h>
 #include <IOKit/usb/IOUSBHostPipe.h>
+#include <IOKit/usb/IOUSBHostIOSource.h>
 
 #define DRV_NAME "rtbtp"
 
@@ -24,6 +25,7 @@ typedef struct {
     void *owner;
     IOMemoryDescriptor *dataBuffer;
     IOUSBHostCompletionAction action;
+    IOUSBHostBundledCompletionAction bundledAction;
 } AsyncOwnerData;
 
 typedef struct __attribute__((packed)) {
@@ -49,6 +51,9 @@ public:
 
     static IOReturn newHostDeviceRequest(void *that, IOService *provider, StandardUSB::DeviceRequest &request, void *data, IOMemoryDescriptor *descriptor, unsigned int &length, IOUSBHostCompletion *completion, unsigned int timeout);
     static IOReturn newAsyncIO(void *that, IOMemoryDescriptor *dataBuffer, uint32_t dataBufferLength, IOUSBHostCompletion *completion, uint32_t completionTimeoutMs);
+    static IOReturn newIOSourceIOCompletion(void *that, IOMemoryDescriptor *dataBuffer, uint32_t dataBufferLength, IOUSBHostCompletion *completion, uint32_t completionTimeoutMs);
+    static IOReturn newIOSourceIORjj(void *that, IOMemoryDescriptor *dataBuffer, uint32_t dataBufferLength, uint32_t &bytesTransferred, uint32_t completionTimeoutMs);
+    static IOReturn newIOSourceIOBundled(void *that, IOMemoryDescriptor *dataBuffer, uint32_t dataBufferLength, IOUSBHostBundledCompletion *completion, uint32_t completionTimeoutMs);
     static int newInitPipe(void *that, StandardUSB::EndpointDescriptor const *descriptor, StandardUSB::SuperSpeedEndpointCompanionDescriptor const *superDescriptor, AppleUSBHostController *controller, IOUSBHostDevice *device, IOUSBHostInterface *interface, unsigned char a7, unsigned short a8);
     static int newInitPipeConfig(void *that, StandardUSB::EndpointDescriptor const *descriptor, StandardUSB::ConfigurationDescriptor const *configDescriptor, AppleUSBHostController *controller, IOUSBHostDevice *device, IOUSBHostInterface *interface, unsigned char a7, unsigned short a8);
     static void *newCopyPipe(void *that, uint8_t address);
@@ -60,11 +65,15 @@ public:
     mach_vm_address_t oldFindQueueRequest {};
     mach_vm_address_t oldHostDeviceRequest {};
     mach_vm_address_t oldAsyncIO {};
+    mach_vm_address_t oldIOSourceIOCompletion {};
+    mach_vm_address_t oldIOSourceIORjj {};
+    mach_vm_address_t oldIOSourceIOBundled {};
     mach_vm_address_t oldInitPipe {};
     mach_vm_address_t oldInitPipeConfig {};
     mach_vm_address_t oldCopyPipe {};
 
     static void *_hookPipeInstance;
+    static bool _iosSourceCompletionRouted;
     static bool _randomAddressInit;
 };
 

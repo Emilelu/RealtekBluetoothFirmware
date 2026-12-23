@@ -78,6 +78,8 @@ Key features:
 | `rtbtidle=<ms>` | Set USB idle suspend timeout in milliseconds (default: `2000`, `0` to disable) |
 | `-rtbtlefix` | Enable additional LE PHY / Data Length event workarounds for BLE HID devices on newer macOS versions |
 
+> See [docs/RTL8821CE-LE-HID-Tahoe.md](docs/RTL8821CE-LE-HID-Tahoe.md) for the RTL8821CE Tahoe single-event LE Data Length Change fix and the cancel-complete repair.
+
 ---
 
 ## Troubleshooting & Logs
