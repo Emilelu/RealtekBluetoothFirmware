@@ -34,7 +34,7 @@ body:
     attributes:
       label: Kext Version
       description: Which version of RealtekBluetoothFirmware are you using?
-      placeholder: v1.0.0
+      placeholder: v1.0.1
     validations:
       required: true
 

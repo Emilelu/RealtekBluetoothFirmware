@@ -91,7 +91,7 @@
 		C10000142406C4AA00497626 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		C1000020252736AD00445985 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
 		C1000021252736CB00445985 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
-		C1000022252736DD00445985 /* LICENCE.rtlwifi_firmware.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "LICENCE.rtlwifi_firmware.txt"; sourceTree = "<group>"; };
+		C1000022252736DD00445985 /* LICENCE.rtlwifi_firmware.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENCE.rtlwifi_firmware.txt; sourceTree = "<group>"; };
 		C1000030237C20FF000CB269 /* RealtekBluetoothFirmware.kext */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RealtekBluetoothFirmware.kext; sourceTree = BUILT_PRODUCTS_DIR; };
 		C10000312406C4AA00497626 /* RealtekBluetoothInjector.kext */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RealtekBluetoothInjector.kext; sourceTree = BUILT_PRODUCTS_DIR; };
 		C10000322798ED5100EDBD8E /* RealtekBTPatcher.kext */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RealtekBTPatcher.kext; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -331,24 +331,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		A10000032677F829005041A3 /* Archive */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = Archive;
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "cd \"${TARGET_BUILD_DIR}\"\n\ndist=()\nif [ -d \"$DWARF_DSYM_FILE_NAME\" ]; then dist+=(\"$DWARF_DSYM_FILE_NAME\"); fi\n\nfor kext in *.kext; do\n  dist+=(\"$kext\")\ndone\n\narchive=\"${PRODUCT_NAME}-${MODULE_VERSION}-$(echo $CONFIGURATION | tr /a-z/ /A-Z/).zip\"\nrm -rf *.zip\nzip -qry -FS \"${archive}\" \"${dist[@]}\"\n";
-		};
 		400000012526E44A00445985 /* Generate Firmware */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -367,6 +349,24 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "/bin/bash \"${PROJECT_DIR}/scripts/fw_gen.sh\"\n";
+		};
+		A10000032677F829005041A3 /* Archive */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = Archive;
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "cd \"${TARGET_BUILD_DIR}\"\n\ndist=()\nif [ -d \"$DWARF_DSYM_FILE_NAME\" ]; then dist+=(\"$DWARF_DSYM_FILE_NAME\"); fi\n\nfor kext in *.kext; do\n  dist+=(\"$kext\")\ndone\n\narchive=\"${PRODUCT_NAME}-${MODULE_VERSION}-$(echo $CONFIGURATION | tr /a-z/ /A-Z/).zip\"\nrm -rf *.zip\nzip -qry -FS \"${archive}\" \"${dist[@]}\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -479,8 +479,10 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				CURRENT_PROJECT_VERSION = "$(MODULE_VERSION)";
 				MACOSX_DEPLOYMENT_TARGET = 10.12;
-				MODULE_VERSION = 1.0.0;
+				MARKETING_VERSION = "$(MODULE_VERSION)";
+				MODULE_VERSION = 1.0.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;
@@ -535,8 +537,10 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				CURRENT_PROJECT_VERSION = "$(MODULE_VERSION)";
 				MACOSX_DEPLOYMENT_TARGET = 10.12;
-				MODULE_VERSION = 1.0.0;
+				MARKETING_VERSION = "$(MODULE_VERSION)";
+				MODULE_VERSION = 1.0.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;
@@ -547,6 +551,7 @@
 		70000005237C20FF000CB269 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1.0.1;
 				INFOPLIST_FILE = RealtekBluetoothFirmware/Info.plist;
 				KERNEL_EXTENSION_HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/MacKernelSDK/Headers";
 				KERNEL_FRAMEWORK_HEADERS = "$(PROJECT_DIR)/MacKernelSDK/Headers";
@@ -554,6 +559,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/MacKernelSDK/Library/x86_64",
 				);
+				MARKETING_VERSION = 1.0.1;
 				MODULE_NAME = com.realtek.RealtekBluetoothFirmware;
 				MODULE_VERSION = "$(MODULE_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.realtek.RealtekBluetoothFirmware;
@@ -564,6 +570,7 @@
 		70000006237C20FF000CB269 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1.0.1;
 				INFOPLIST_FILE = RealtekBluetoothFirmware/Info.plist;
 				KERNEL_EXTENSION_HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/MacKernelSDK/Headers";
 				KERNEL_FRAMEWORK_HEADERS = "$(PROJECT_DIR)/MacKernelSDK/Headers";
@@ -571,6 +578,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/MacKernelSDK/Library/x86_64",
 				);
+				MARKETING_VERSION = 1.0.1;
 				MODULE_NAME = com.realtek.RealtekBluetoothFirmware;
 				MODULE_VERSION = "$(MODULE_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.realtek.RealtekBluetoothFirmware;
@@ -582,7 +590,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGNING_ALLOWED = NO;
+				CURRENT_PROJECT_VERSION = 1.0.1;
 				INFOPLIST_FILE = RealtekBluetoothInjector/Info.plist;
+				MARKETING_VERSION = 1.0.1;
 				MODULE_NAME = com.realtek.RealtekBluetoothInjector;
 				MODULE_VERSION = "$(MODULE_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.realtek.RealtekBluetoothInjector;
@@ -594,7 +604,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGNING_ALLOWED = NO;
+				CURRENT_PROJECT_VERSION = 1.0.1;
 				INFOPLIST_FILE = RealtekBluetoothInjector/Info.plist;
+				MARKETING_VERSION = 1.0.1;
 				MODULE_NAME = com.realtek.RealtekBluetoothInjector;
 				MODULE_VERSION = "$(MODULE_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.realtek.RealtekBluetoothInjector;
@@ -605,7 +617,7 @@
 		700000092798ED5100EDBD8E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CURRENT_PROJECT_VERSION = "$(MODULE_VERSION)";
+				CURRENT_PROJECT_VERSION = 1.0.1;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
 					"MODULE_VERSION=$(MODULE_VERSION)",
@@ -616,7 +628,7 @@
 				KERNEL_EXTENSION_HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/MacKernelSDK/Headers";
 				KERNEL_FRAMEWORK_HEADERS = "$(PROJECT_DIR)/MacKernelSDK/Headers";
 				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/MacKernelSDK/Library/x86_64";
-				MARKETING_VERSION = "$(MODULE_VERSION)";
+				MARKETING_VERSION = 1.0.1;
 				MODULE_NAME = com.realtek.RealtekBTPatcher;
 				MODULE_START = RealtekBTPatcher_kern_start;
 				MODULE_STOP = RealtekBTPatcher_kern_stop;
@@ -629,7 +641,7 @@
 		7000000A2798ED5100EDBD8E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CURRENT_PROJECT_VERSION = "$(MODULE_VERSION)";
+				CURRENT_PROJECT_VERSION = 1.0.1;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"MODULE_VERSION=$(MODULE_VERSION)",
 					"PRODUCT_NAME=$(PRODUCT_NAME)",
@@ -639,7 +651,7 @@
 				KERNEL_EXTENSION_HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/MacKernelSDK/Headers";
 				KERNEL_FRAMEWORK_HEADERS = "$(PROJECT_DIR)/MacKernelSDK/Headers";
 				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/MacKernelSDK/Library/x86_64";
-				MARKETING_VERSION = "$(MODULE_VERSION)";
+				MARKETING_VERSION = 1.0.1;
 				MODULE_NAME = com.realtek.RealtekBTPatcher;
 				MODULE_START = RealtekBTPatcher_kern_start;
 				MODULE_STOP = RealtekBTPatcher_kern_stop;
@@ -652,15 +664,6 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		A10000022677F81B005041A3 /* Build configuration list for PBXAggregateTarget "Package" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				700000012677F81B005041A3 /* Debug */,
-				700000022677F81B005041A3 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		30000001237C20FF000CB269 /* Build configuration list for PBXProject "RealtekBluetoothFirmware" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -693,6 +696,15 @@
 			buildConfigurations = (
 				700000092798ED5100EDBD8E /* Debug */,
 				7000000A2798ED5100EDBD8E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000022677F81B005041A3 /* Build configuration list for PBXAggregateTarget "Package" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				700000012677F81B005041A3 /* Debug */,
+				700000022677F81B005041A3 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

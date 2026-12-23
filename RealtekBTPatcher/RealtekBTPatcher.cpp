@@ -146,7 +146,7 @@ void CRealtekBTPatcher::processKext(KernelPatcher &patcher, size_t index, mach_v
         }
     } else {
         if (RealtekBTPatcher_IOUsbHostInfo.loadIndex == index) {
-            if (idleTimeoutMs) {
+            if (idleTimeoutMs || enableBleFix) {
                 KernelPatcher::RouteRequest copyPipeRequest {
                     "__ZN18IOUSBHostInterface8copyPipeEh",
                     newCopyPipe,
@@ -423,14 +423,14 @@ static void resetLeGate(const char *why)
 
 // #514: LE Data Length Change (LE Meta subevent 0x07, no status byte -> handle at [3][4]).
 // bluetoothd stalls at LE_READY_WAIT_FOR_LENGTH after PHY until it sees this. 27 octets / 328 us tx+rx.
-static uint8_t fakeDataLengthChangeEvent[13] = { 0x3E, 0x0B, 0x07, 0x00, 0x00, 0x1B, 0x00, 0x48, 0x01, 0x1B, 0x00, 0x48, 0x01 };
+static const uint8_t fakeDataLengthChangeEvent[13] = { 0x3E, 0x0B, 0x07, 0x00, 0x00, 0x1B, 0x00, 0x48, 0x01, 0x1B, 0x00, 0x48, 0x01 };
 
 // macOS 26.7.3 LeConnectionManager::stackWillStop bug: after a successful LE Create Connection
 // Cancel the controller returns its Command Complete (status 0) and connectionCancelCb moves the
 // manager to Cancelled(3), but for a long-idle pending connection no LE Connection Complete
 // (status 0x02) follows.  Append the missing event to the same Command Complete transfer
 // (status 0x02 = Unknown Connection Identifier, handle 0).
-static uint8_t fakeLeConnectionCompleteEvent[21] = {
+static const uint8_t fakeLeConnectionCompleteEvent[21] = {
     0x3E, 0x13, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00
@@ -503,10 +503,9 @@ static void rewriteHciEvent(IOMemoryDescriptor *dataBuffer, uint32_t &bytesTrans
             uint32_t totalLen = (uint32_t)sizeof(fakeDataLengthChangeEvent);
             if (dataBuffer->getLength() >= origLen + totalLen) {
                 uint8_t *dst = (uint8_t *)buffer + origLen;
-                dst[0] = 0x3E; dst[1] = 0x0B; dst[2] = 0x07;
-                dst[3] = hdr->data[2]; dst[4] = hdr->data[3];
-                dst[5] = 0x1B; dst[6] = 0x00; dst[7] = 0x48; dst[8] = 0x01;
-                dst[9] = 0x1B; dst[10] = 0x00; dst[11] = 0x48; dst[12] = 0x01;
+                memcpy(dst, fakeDataLengthChangeEvent, totalLen);
+                dst[3] = hdr->data[2];
+                dst[4] = hdr->data[3];
                 dataBuffer->writeBytes(0, buffer, origLen + totalLen);
                 bytesTransferred = origLen + totalLen;
             }
@@ -666,6 +665,24 @@ void CRealtekBTPatcher::enableIdlePolicy(IOService *service, void *pipe, uint8_t
 
     const StandardUSB::InterfaceDescriptor *ifDesc = interface->getInterfaceDescriptor();
     if (!ifDesc || ifDesc->bInterfaceClass != 0xE0) {
+        return;
+    }
+
+    if (enableBleFix && ifDesc->bInterfaceNumber == 0 && (address & 0x80) != 0) {
+        const StandardUSB::ConfigurationDescriptor *cfgDesc = interface->getConfigurationDescriptor();
+        if (cfgDesc) {
+            const StandardUSB::EndpointDescriptor *epDesc = nullptr;
+            while ((epDesc = StandardUSB::getNextEndpointDescriptor(cfgDesc, ifDesc, epDesc)) != nullptr) {
+                if (StandardUSB::getEndpointAddress(epDesc) == address &&
+                    StandardUSB::getEndpointType(epDesc) == kIOUSBEndpointTypeInterrupt) {
+                    CRealtekBTPatcher::_hookPipeInstance = pipe;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!idleTimeoutMs) {
         return;
     }
 
