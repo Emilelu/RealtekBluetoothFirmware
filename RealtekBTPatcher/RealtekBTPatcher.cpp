@@ -363,7 +363,13 @@ IOReturn CRealtekBTPatcher::newHostDeviceRequest(void *that, IOService *provider
                 descriptor->complete(kIODirectionOut);
             }
         }
-        if (length >= sizeof(HciCommandHdr) && readLen >= sizeof(HciCommandHdr))
+        // `length` is an out parameter on this path and is still 0 when the hook runs
+        // (measured: every HCI class request arrived with length=0 and readLen=9..10).
+        // Gate on the descriptor-backed readLen instead; otherwise LE Create Connection
+        // and LE Read Remote Features are never parsed, the LE gate never arms, and no
+        // LE Data Length Change is injected.  hciBuf is zero-initialised, so a short
+        // read can never leave a plausible opcode behind.
+        if (readLen >= sizeof(HciCommandHdr))
             hdr = (HciCommandHdr *)hciBuf;
 
         if (hdr && hdr->opcode == HCI_OP_LE_SET_SCAN_PARAM && hdr->len >= 6 && hdr->data[5] == 0x1) {
