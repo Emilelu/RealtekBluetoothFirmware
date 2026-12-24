@@ -84,16 +84,22 @@ Key features:
 
 ## Troubleshooting & Logs
 
+Verify that the required kexts are loaded:
+
+```bash
+kextstat | grep -i -E "Lilu|Realtek|BlueToolFixup"
+```
+
 Check firmware upload logs from the most recent boot:
 
 ```bash
-log show --last boot --predicate 'eventMessage CONTAINS "RealtekBluetoothFirmware"'
+log show --last boot --info --predicate 'process == "kernel" AND (sender CONTAINS "Realtek" OR eventMessage CONTAINS "RealtekBluetoothFirmware" OR eventMessage CONTAINS "RealtekBTPatcher") AND NOT (eventMessage CONTAINS "Sandbox")'
 ```
 
 Verify that the USB controller has `RealtekFirmwareLoaded = Yes` in IORegistry:
 
 ```bash
-ioreg -r -c IOUSBHostDevice -l | grep -E "RealtekFirmwareLoaded|fw_name|hw_info"
+ioreg -r -c IOUSBHostDevice -l | grep -E "RealtekFirmwareLoaded|fw_name|hw_info|rom_version"
 ```
 
 ---
