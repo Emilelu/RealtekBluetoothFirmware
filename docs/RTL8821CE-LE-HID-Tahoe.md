@@ -22,8 +22,12 @@ workaround. This page describes the single-event variant now shipped in
    after 5 s and `bluetoothd` loops on `Bluetooth error - restarting { reason=141 }`.
    Append a synthetic 21-byte `LE Connection Complete` (status 0x02, handle 0) to the
    same Command Complete transfer. If the controller subsequently sends its own real
-   `LE Connection Complete` (status 0x02), that trailing duplicate is suppressed until
-   the next `LE Create Connection` (0x200D) or HCI Reset (0x0C03) clears the tracker.
+   `LE Connection Complete` (status 0x02), that trailing duplicate is suppressed for a
+   short 500 ms protection window. The window intentionally survives an immediately
+   following `LE Create Connection` (0x200D) from macOS auto-reconnect (clearing on
+   0x200D reopened a race that produced consecutive `Command Disallowed` events and a
+   `bluetoothd` restart loop after a manual disconnect); it is cleared when the
+   duplicate is consumed, when the window expires, or on HCI Reset (0x0C03).
 
 The `LE Data Packet Length Extension` bit in `LE Read Local Supported Features` is
 intentionally left untouched: clearing it would disable 251-byte PDUs on Bluetooth 5.x
@@ -60,6 +64,21 @@ The fix is gated by the existing `-rtbtlefix` boot argument (same as before).
 - `resetLeGate()` logs via `DBGLOG`; `newHostDeviceRequest` checks class-request type
   and length before reading an HciCommandHdr; `newAsyncIO` uses a stack
   `IOUSBHostCompletion` and cleans up on error.
+
+## Cancel-complete race fix (2026-12-25)
+
+- Follow-up to the review fix: the duplicate-suppression flag is now kept across an
+  immediate `LE Create Connection` (0x200D) for a 500 ms window. Clearing it on 0x200D
+  let the controller's delayed real `LE Connection Complete` (status 0x02) through as a
+  failed new connection, followed by a burst of status 712 (Command Disallowed) events,
+  `Bluetooth error - restarting { reason=654, ... Firmware crashed... }` and a
+  `bluetoothd` restart loop until the controller recovered.
+- Verified on HP 15s-dy0xxx: manual BLE HID disconnect -> 6 s auto-reconnect cancel ->
+  single status 702 completion, no status 712 burst, no `Firmware crashed` / reason 654,
+  and `bluetoothd` kept running without restarts.
+- Also fixed the descriptor-path HCI length gate regression from 1.0.1: `length` is 0 at
+  hook entry on the `IOMemoryDescriptor` path, so parsing is gated on the descriptor
+  `readLen` instead.
 
 ## Test notes (from the original IntelBTPatcher-based fork)
 

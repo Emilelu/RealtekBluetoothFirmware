@@ -15,6 +15,8 @@
 #include <Headers/kern_util.hpp>
 #include <Headers/plugin_start.hpp>
 #include <IOKit/IOLocks.h>
+#include <kern/clock.h>
+#include <mach/mach_time.h>
 
 #include "RealtekBTPatcher.hpp"
 
@@ -267,9 +269,20 @@ static int g_leMetaStage = 0;
 // A synthetic LE Connection Complete (status 0x02) was appended after a successful
 // LE Create Connection Cancel Command Complete.  A healthy controller also sends the
 // real LE Connection Complete (status 0x02) a few ms later; suppress that duplicate.
-// Cleared when suppressed, or on the next LE Create Connection / HCI Reset command.
+// The flag stays armed for a short protection window so an immediate LE Create
+// Connection (0x200D) from auto-reconnect does not clear it before the delayed
+// hardware event arrives.  Cleared when the duplicate is consumed, when the window
+// expires, or on HCI Reset.
 static bool g_suppressDuplicateLeConnComplete = false;
+static uint64_t g_suppressDuplicateLeConnCompleteDeadlineMs = 0;
 static void resetLeGate(const char *why);
+
+static uint64_t rtbtNowMs()
+{
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns / 1000000ULL;
+}
 
 // IOUSBHostFamily coalesces N completed bundled transfers into a single
 // asyncBundledCompletion callback (ioCompletionCount = N) and only passes one owner
@@ -394,13 +407,20 @@ IOReturn CRealtekBTPatcher::newHostDeviceRequest(void *that, IOService *provider
 
     if (hdr) {
         if (hdr->opcode == HCI_OP_LE_CREATE_CONNECTION) {
-            g_suppressDuplicateLeConnComplete = false;
+            // macOS starts the next LE connection attempt immediately after the
+            // synthetic cancel-complete, before the controller's real trailing
+            // LE Connection Complete(status 0x02) arrives.  Keep the suppression
+            // flag alive across that immediate 0x200D; only drop it once the
+            // short protection window has expired.
+            if (g_suppressDuplicateLeConnComplete && rtbtNowMs() > g_suppressDuplicateLeConnCompleteDeadlineMs)
+                g_suppressDuplicateLeConnComplete = false;
             resetLeGate("LE Create Connection");
         } else if (hdr->opcode == HCI_OP_LE_CREATE_CONNECTION_CANCEL) {
             resetLeGate("LE Create Connection Cancel");
         } else if (hdr->opcode == HCI_OP_RESET) {
             _randomAddressInit = false;
             g_suppressDuplicateLeConnComplete = false;
+            g_suppressDuplicateLeConnCompleteDeadlineMs = 0;
             resetLeGate("HCI Reset");
         }
 
@@ -474,16 +494,25 @@ static void rewriteHciEvent(IOMemoryDescriptor *dataBuffer, uint32_t &bytesTrans
             resetLeGate("HCI Disconnection Complete");
         if (hdrComplete && hdr->evt == HCI_EVT_LE_META && hdr->len >= 2 &&
             hdr->data[0] == HCI_EVT_LE_META_CONNECTION_COMPLETE) {
-            if (g_suppressDuplicateLeConnComplete && hdr->len >= 4 && hdr->data[1] == 0x02) {
-                // The controller also emitted its own LE Connection Complete (status 0x02)
-                // after our synthetic cancel-complete event: drop the duplicate transfer.
-                g_suppressDuplicateLeConnComplete = false;
-                bytesTransferred = 0;
-                resetLeGate("LE Connection Complete (duplicate suppressed)");
-                if (getKernelVersion() >= KernelVersion::Sequoia)
-                    dataBuffer->complete(kIODirectionInOut);
-                IOFree(buffer, allocLen);
-                return;
+            if (g_suppressDuplicateLeConnComplete) {
+                const uint64_t now = rtbtNowMs();
+                if (now > g_suppressDuplicateLeConnCompleteDeadlineMs) {
+                    g_suppressDuplicateLeConnComplete = false;
+                    DBGLOG(DRV_NAME, "duplicate-cancel suppression expired");
+                } else if (hdr->len >= 4 && hdr->data[1] == 0x02) {
+                    // The controller also emitted its own LE Connection Complete (status 0x02)
+                    // after our synthetic cancel-complete event: drop the duplicate transfer.
+                    // This must survive an immediately-following 0x200D from auto-reconnect.
+                    g_suppressDuplicateLeConnComplete = false;
+                    g_suppressDuplicateLeConnCompleteDeadlineMs = 0;
+                    bytesTransferred = 0;
+                    DBGLOG(DRV_NAME, "suppressed duplicate LE Connection Complete (status 0x02)");
+                    resetLeGate("LE Connection Complete (duplicate suppressed)");
+                    if (getKernelVersion() >= KernelVersion::Sequoia)
+                        dataBuffer->complete(kIODirectionInOut);
+                    IOFree(buffer, allocLen);
+                    return;
+                }
             }
             resetLeGate("LE Connection Complete");
         }
@@ -498,6 +527,11 @@ static void rewriteHciEvent(IOMemoryDescriptor *dataBuffer, uint32_t &bytesTrans
                 dataBuffer->writeBytes(0, buffer, origLen + cancelLen);
                 bytesTransferred = origLen + cancelLen;
                 g_suppressDuplicateLeConnComplete = true;
+                // Cover the controller's delayed real 0x02 event and the immediate
+                // 0x200D issued by macOS auto-reconnect; expire so a future genuine
+                // 0x02 event is not suppressed forever.
+                g_suppressDuplicateLeConnCompleteDeadlineMs = rtbtNowMs() + 500;
+                DBGLOG(DRV_NAME, "injected synthetic LE Connection Complete after cancel, 500ms suppression window");
             }
         }
 
